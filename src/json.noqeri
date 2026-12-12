@@ -40,6 +40,25 @@ export function jsonSkipWhitespace(value: []u8, start: usize): usize {
     return i
 }
 
+// Return the length of one well-formed UTF-8 scalar, or zero.
+function jsonUtf8Width(value: []u8, i: usize): usize {
+    let c: u8 = value[i]
+    if c < 128 as u8 { return 1 as usize }
+    let n: usize = 0 as usize
+    if c >= 194 as u8 && c <= 223 as u8 { n = 2 as usize }
+    else if c >= 224 as u8 && c <= 239 as u8 { n = 3 as usize }
+    else if c >= 240 as u8 && c <= 244 as u8 { n = 4 as usize }
+    else { return 0 as usize }
+    if n > len(value) - i { return 0 as usize }
+    let second: u8 = value[i + 1 as usize]
+    if c == 224 as u8 && second < 160 as u8 || c == 237 as u8 && second > 159 as u8 || c == 240 as u8 && second < 144 as u8 || c == 244 as u8 && second > 143 as u8 { return 0 as usize }
+    let j: usize = 1 as usize
+    while j < n {
+        if value[i + j] < 128 as u8 || value[i + j] > 191 as u8 { return 0 as usize }
+        j = j + 1 as usize
+    }
+    return n
+}
 export function jsonStringEnd(value: []u8, start: usize): isize {
     if start >= len(value) || value[start] != 34 as u8 { return -1 as isize }
     let i: usize = start + 1 as usize
@@ -62,7 +81,11 @@ export function jsonStringEnd(value: []u8, start: usize): isize {
                 }
                 i = i + 5 as usize
             } else { return -1 as isize }
-        } else { i = i + 1 as usize }
+        } else {
+            let width: usize = jsonUtf8Width(value, i)
+            if width == 0 as usize { return -1 as isize }
+            i = i + width
+        }
     }
     return -1 as isize
 }
@@ -104,6 +127,7 @@ function jsonMatch4(value: []u8, start: usize, a: u8, b: u8, c: u8, d: u8): bool
 }
 
 export function jsonNextToken(value: []u8, start: usize, out: *JsonSpan): bool {
+    if out == null { return false }
     let i: usize = jsonSkipWhitespace(value, start)
     out.start = i
     out.end = i
@@ -140,7 +164,7 @@ export function jsonNextToken(value: []u8, start: usize, out: *JsonSpan): bool {
 }
 
 export function jsonValidateValueEnd(doc: []u8, start: usize, depth: int): isize {
-    if depth > 64 { return -1 as isize }
+    if depth < 0 || depth > 64 { return -1 as isize }
     let tok: JsonSpan
     if !jsonNextToken(doc, start, &tok) { return -1 as isize }
     if tok.kind == jsonTokenString() || tok.kind == jsonTokenNumber() || tok.kind == jsonTokenTrue() || tok.kind == jsonTokenFalse() || tok.kind == jsonTokenNull() {
@@ -198,7 +222,9 @@ export function jsonLooksComplete(value: []u8): bool {
 }
 
 export function jsonFindKeyValue(doc: []u8, key: []u8, outVal: *JsonSpan): bool {
+    if outVal == null { return false }
     outVal.valid = false
+    if !jsonValidateDocument(doc) { return false }
     let tok: JsonSpan
     if !jsonNextToken(doc, 0 as usize, &tok) || tok.kind != jsonTokenObjectBegin() { return false }
     let cur: usize = tok.end
@@ -241,20 +267,37 @@ export function jsonFindKeyValue(doc: []u8, key: []u8, outVal: *JsonSpan): bool 
     return false
 }
 
-export function jsonParseIntSpan(doc: []u8, sp: *JsonSpan, outInt: *int): bool {
-    if !sp.valid || sp.kind != jsonTokenNumber() || sp.start >= sp.end { return false }
+// Accumulate negatively so the signed minimum is representable.
+export function jsonParseI64Span(doc: []u8, sp: *JsonSpan, out: *i64): bool {
+    if sp == null || out == null || !sp.valid || sp.kind != jsonTokenNumber() || sp.start >= sp.end || sp.end > len(doc) { return false }
     let i: usize = sp.start
-    let neg: bool = false
-    if doc[i] == 45 as u8 { neg = true i = i + 1 as usize }
+    let neg: bool = doc[i] == 45 as u8
+    if neg { i = i + 1 as usize }
     if i >= sp.end { return false }
-    let acc: int = 0
+    if doc[i] == 48 as u8 && i + 1 as usize != sp.end { return false }
+    let limit: i64 = -9223372036854775807 as i64
+    if neg { limit = limit - 1 as i64 }
+    let acc: i64 = 0 as i64
     while i < sp.end {
         let c: u8 = doc[i]
-        if c < 48 as u8 || c > 57 as u8 { return false }
-        acc = acc * 10 + (c - 48 as u8) as int
+        if !jsonIsDigit(c) { return false }
+        let digit: i64 = (c - 48 as u8) as i64
+        if acc < limit / 10 as i64 { return false }
+        acc = acc * 10 as i64
+        if acc < limit + digit { return false }
+        acc = acc - digit
         i = i + 1 as usize
     }
-    if neg { acc = 0 - acc }
-    outInt[0 as usize] = acc
+    if !neg { acc = 0 as i64 - acc }
+    out[0 as usize] = acc
+    return true
+}
+export function jsonParseIntSpan(doc: []u8, sp: *JsonSpan, outInt: *int): bool {
+    if outInt == null { return false }
+    let wide: i64 = 0 as i64
+    if !jsonParseI64Span(doc, sp, &wide) { return false }
+    // The legacy int API is explicitly constrained to portable signed 32-bit range.
+    if wide < -2147483648 as i64 || wide > 2147483647 as i64 { return false }
+    outInt[0 as usize] = wide as int
     return true
 }
