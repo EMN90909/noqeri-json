@@ -296,8 +296,7 @@ export function jsonParseIntSpan(doc: []u8, sp: *JsonSpan, outInt: *int): bool {
     if outInt == null { return false }
     let wide: i64 = 0 as i64
     if !jsonParseI64Span(doc, sp, &wide) { return false }
-    // The legacy int API is explicitly constrained to portable signed 32-bit range.
-    if wide < -2147483648 as i64 || wide > 2147483647 as i64 { return false }
+    // Noqeri int is signed 64-bit, including on the portable backend.
     outInt[0 as usize] = wide as int
     return true
 }
