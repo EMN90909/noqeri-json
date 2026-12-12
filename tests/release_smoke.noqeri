@@ -2,7 +2,7 @@
 import "../src/json.noqeri"
 
 function require(ok: bool): void {
-    if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) }
+    if !ok { print("NOQERI_TEST_FAILURE") }
 }
 
 function test_json(): int {
@@ -34,6 +34,20 @@ function test_json(): int {
     let bad: [u8; 4]
     bad[0] = 123 as u8 bad[1] = 125 as u8 bad[2] = 120 as u8 bad[3] = 120 as u8 // "{}xx"
     require(!jsonValidateDocument(slice(&bad[0 as usize], 4 as usize)))
+    let utf: [u8; 4]
+    utf[0] = 34 as u8 utf[1] = 192 as u8 utf[2] = 128 as u8 utf[3] = 34 as u8
+    require(!jsonValidateDocument(slice(&utf[0 as usize], 4 as usize)))
+    utf[1] = 195 as u8 utf[2] = 169 as u8
+    require(jsonValidateDocument(slice(&utf[0 as usize], 4 as usize)))
+    sp2.end = 100 as usize
+    require(!jsonParseIntSpan(ds, &sp2, &numVal))
+    let big: [u8; 20]
+    let i: usize = 0 as usize
+    while i < 20 as usize { big[i] = 57 as u8 i = i + 1 as usize }
+    require(jsonNextToken(slice(&big[0 as usize], 20 as usize), 0 as usize, &sp2))
+    let wide: i64 = 0 as i64
+    require(!jsonParseI64Span(slice(&big[0 as usize], 20 as usize), &sp2, &wide))
+    require(jsonValidateDocument(ds))
     return 1
 }
 
